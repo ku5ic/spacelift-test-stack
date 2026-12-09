@@ -12,16 +12,32 @@ locals {
   seed         = local.seed_sizes[var.seed_scale]
   seed_enabled = local.seed.teams > 0
 
-  seed_envs     = ["dev", "staging", "prod", "sandbox"]
   seed_services = ["api", "web", "worker", "db", "cache", "queue", "auth", "billing", "search", "dns"]
 
-  seed_teams = [for t in range(local.seed.teams) : format("team-%02d", t + 1)]
+  seed_teams       = [for t in range(local.seed.teams) : format("team-%02d", t + 1)]
+  seed_team_labels = { for team in local.seed_teams : team => ["seed", "team:${team}"] }
   seed_env_spaces = flatten([
-    for team in local.seed_teams : [for env in local.seed_envs : { key = "${team}-${env}", team = team, env = env }]
+    for team in local.seed_teams : [
+      for env in ["dev", "staging", "prod", "sandbox"] : { key = "${team}-${env}", team = team, env = env }
+    ]
   ])
 
-  # Share of stacks per role, by index modulo 20: 7 never run, 8 finish,
-  # 3 fail, 2 wait for confirmation. The first 5 are busy instead.
+  # Same Terraform pin as the showcase stacks, the newest the FOSS workflow runs.
+  seed_terraform_version = "1.5.7"
+  seed_vcs               = { provider = var.vcs_provider, repository = var.vcs_repository, branch = var.vcs_branch }
+
+  # What each role does. A role's share comes from seed_role_by_bucket.
+  seed_roles = {
+    never    = { root = "workloads/synthetic/ok", autodeploy = true, run = false, rerun = false }
+    finished = { root = "workloads/synthetic/ok", autodeploy = true, run = true, rerun = true }
+    busy     = { root = "workloads/synthetic/ok", autodeploy = true, run = true, rerun = true }
+    failed   = { root = "workloads/synthetic/fail", autodeploy = true, run = true, rerun = true }
+    # A rerun would queue behind the UNCONFIRMED run and never start.
+    unconfirmed = { root = "workloads/synthetic/drift", autodeploy = false, run = true, rerun = false }
+  }
+
+  # Index modulo 20 picks the role. 7 never run, 8 finish, 3 fail, 2 wait
+  # for confirmation, and the first 5 stacks are busy instead.
   seed_role_by_bucket = concat(
     [for _ in range(7) : "never"],
     [for _ in range(8) : "finished"],
@@ -29,19 +45,12 @@ locals {
     [for _ in range(2) : "unconfirmed"],
   )
 
-  seed_roles = {
-    never       = { root = "workloads/synthetic/ok", autodeploy = true }
-    finished    = { root = "workloads/synthetic/ok", autodeploy = true }
-    busy        = { root = "workloads/synthetic/ok", autodeploy = true }
-    failed      = { root = "workloads/synthetic/fail", autodeploy = true }
-    unconfirmed = { root = "workloads/synthetic/drift", autodeploy = false }
-  }
-
   # In index order. Map iteration is by key, so anything that needs "the
   # first N" reads this list, not local.seed_stacks.
   seed_stack_list = [
     for i in range(local.seed.stacks) : {
       index   = i
+      bucket  = i % length(local.seed_role_by_bucket)
       space   = local.seed_env_spaces[i % length(local.seed_env_spaces)]
       service = local.seed_services[i % length(local.seed_services)]
       role    = i < 5 ? "busy" : local.seed_role_by_bucket[i % length(local.seed_role_by_bucket)]
@@ -51,12 +60,6 @@ locals {
   ]
   seed_stack_names = [for s in local.seed_stack_list : format("%s-%s-%03d", s.space.key, s.service, s.index)]
   seed_stacks      = zipmap(local.seed_stack_names, local.seed_stack_list)
-}
-
-locals {
-  # 1 in 20 stacks, all finished ones, gets enough resources to page the
-  # Resources view and a run's Changes tab.
-  seed_large_stacks = toset([for name, s in local.seed_stacks : name if s.role == "finished" && s.index % 20 == 7])
 
   # Chains of 4 among the 20 lowest-index finished stacks, so a tracked run on
   # a chain's head fans out, and scaling up leaves the chains alone.
@@ -69,22 +72,20 @@ locals {
 }
 
 locals {
-  # Busy stacks plus 1 in 8 finished ones stream long logs on each run.
-  seed_chatty = toset([
-    for name, s in local.seed_stacks : name
-    if s.role == "busy" || (s.role == "finished" && s.index % 20 == 13)
-  ])
+  # Contexts, policies, modules and the catalog spread round-robin over the
+  # team spaces, so a team's stacks inherit its share.
+  seed_spread = {
+    for kind in ["contexts", "policies", "modules", "catalog"] : kind => [
+      for i in range(local.seed[kind]) : {
+        index   = i
+        team    = local.seed_teams[i % local.seed.teams]
+        service = local.seed_services[i % length(local.seed_services)]
+      }
+    ]
+  }
 
-  # Half the unconfirmed stacks also need an approval before they apply.
-  seed_needs_approval = toset([
-    for name, s in local.seed_stacks : name
-    if s.role == "unconfirmed" && s.index % 2 == 0
-  ])
-}
-
-locals {
-  # Bodies reuse the showcase Rego. LOGIN, ACCESS and NOTIFICATION are left
-  # out: they apply without an attachment, to every run or login in scope,
+  # Bodies reuse the showcase Rego. LOGIN, ACCESS and NOTIFICATION stay out,
+  # since they apply without an attachment to every run or login in scope,
   # and a seeded LOGIN policy can lock members out.
   seed_policy_kinds = [
     { type = "PLAN", file = "plan-required-tags.rego" },
@@ -94,52 +95,32 @@ locals {
     { type = "GIT_PUSH", file = "git-push-project-scoped.rego" },
     { type = "APPROVAL", file = "task-restrict.rego" },
   ]
-
-  # Contexts and policies live in team spaces, so a team's stacks inherit them.
-  seed_contexts = {
-    for c, team in [for c in range(local.seed.contexts) : local.seed_teams[c % local.seed.teams]] :
-    format("%s-config-%03d", team, c) => team
-  }
   seed_policy_list = [
-    for p in range(local.seed.policies) : {
-      index = p
-      team  = local.seed_teams[p % local.seed.teams]
-      kind  = local.seed_policy_kinds[floor(p / local.seed.teams) % length(local.seed_policy_kinds)]
-    }
+    for p in local.seed_spread.policies :
+    merge(p, { kind = local.seed_policy_kinds[floor(p.index / local.seed.teams) % length(local.seed_policy_kinds)] })
   ]
-  seed_policies = { for p in local.seed_policy_list : format("%s-%s-%03d", p.team, lower(p.kind.type), p.index) => p }
 
-  seed_contexts_by_team      = { for team in local.seed_teams : team => [for name, t in local.seed_contexts : name if t == team] }
+  seed_contexts = { for c in local.seed_spread.contexts : format("%s-config-%03d", c.team, c.index) => c }
+  seed_policies = { for p in local.seed_policy_list : format("%s-%s-%03d", p.team, lower(p.kind.type), p.index) => p }
+  seed_modules  = { for m in local.seed_spread.modules : format("seed-%s-%03d", m.service, m.index) => m }
+  seed_catalog  = { for c in local.seed_spread.catalog : format("%s-%s-%03d", c.team, c.service, c.index) => c }
+
+  seed_contexts_by_team      = { for team in local.seed_teams : team => [for name, c in local.seed_contexts : name if c.team == team] }
   seed_plan_policies_by_team = { for team in local.seed_teams : team => [for name, p in local.seed_policies : name if p.team == team && p.kind.type == "PLAN"] }
 
   # Every other stack gets one of its team's contexts, every 4th one of its
-  # team's PLAN policies. Approval, trigger and push policies stay unattached:
-  # they would change how the seeded runs behave.
+  # team's PLAN policies. Approval, trigger and push policies stay unattached,
+  # since they would change how the seeded runs behave.
   seed_context_attachments = {
     for name, s in local.seed_stacks : name => local.seed_contexts_by_team[s.space.team][s.index % length(local.seed_contexts_by_team[s.space.team])]
-    if s.index % 2 == 0 && length(local.seed_contexts_by_team[s.space.team]) > 0
+    if s.index % 2 == 0
   }
   seed_policy_attachments = {
     for name, s in local.seed_stacks : name => local.seed_plan_policies_by_team[s.space.team][s.index % length(local.seed_plan_policies_by_team[s.space.team])]
-    if s.index % 4 == 0 && length(local.seed_plan_policies_by_team[s.space.team]) > 0
-  }
-}
-
-locals {
-  # Blueprints, templates, worker pools and named webhooks all come in
-  # local.seed.catalog, spread across team spaces like the contexts.
-  seed_catalog = {
-    for i, team in [for i in range(local.seed.catalog) : local.seed_teams[i % local.seed.teams]] :
-    format("%s-%s-%03d", team, local.seed_services[i % length(local.seed_services)], i) => { index = i, team = team }
-  }
-  seed_modules = {
-    for i in range(local.seed.modules) :
-    format("seed-%s-%03d", local.seed_services[i % length(local.seed_services)], i) => local.seed_teams[i % local.seed.teams]
+    if s.index % 4 == 0
   }
 
-  # The first module gets a version history for its Versions tab.
-  seed_module_versions = local.seed.modules > 0 ? toset(["0.1.0", "0.2.0", "0.3.0", "1.0.0", "1.1.0"]) : toset([])
-
-  seed_plugin_template_count = local.seed_enabled ? 12 : 0
-  seed_webhook_endpoint      = var.notification_webhook_url != "" ? var.notification_webhook_url : "https://example.invalid/seed"
+  # Seed webhooks point at notification_webhook_url when it's set. Otherwise
+  # they sit disabled on a placeholder, because the provider needs an endpoint.
+  seed_webhook = var.notification_webhook_url != "" ? { endpoint = var.notification_webhook_url, enabled = true } : { endpoint = "https://example.invalid/seed", enabled = false }
 }

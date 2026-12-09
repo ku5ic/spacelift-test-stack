@@ -16,7 +16,7 @@ resource "spacelift_space" "seed_team" {
   name             = each.key
   parent_space_id  = spacelift_space.seed[0].id
   inherit_entities = true
-  labels           = ["seed", "team:${each.key}"]
+  labels           = local.seed_team_labels[each.key]
 }
 
 resource "spacelift_space" "seed_env" {
@@ -26,5 +26,5 @@ resource "spacelift_space" "seed_env" {
   parent_space_id  = spacelift_space.seed_team[each.value.team].id
   description      = "${each.value.env} for ${each.value.team}"
   inherit_entities = true
-  labels           = ["seed", "team:${each.value.team}", "env:${each.value.env}"]
+  labels           = concat(local.seed_team_labels[each.value.team], ["env:${each.value.env}"])
 }

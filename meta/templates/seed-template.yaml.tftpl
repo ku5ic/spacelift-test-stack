@@ -7,14 +7,14 @@ stacks:
   autodeploy: true
   vcs:
     reference:
-      value: ${vcs_branch}
+      value: ${vcs.branch}
       type: branch
-    repository: ${vcs_repository}
-    provider: ${vcs_provider}
+    repository: ${vcs.repository}
+    provider: ${vcs.provider}
   vendor:
     terraform:
       manage_state: true
-      version: "1.5.7"
+      version: "${terraform_version}"
 inputs:
 - id: env_name
   name: Environment Name

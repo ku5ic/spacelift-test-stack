@@ -38,13 +38,13 @@ stack:
   protect_from_deletion: false
 
   vcs:
-    provider: ${vcs_provider}
-    repository: ${vcs_repository}
-    branch: ${vcs_branch}
+    provider: ${vcs.provider}
+    repository: ${vcs.repository}
+    branch: ${vcs.branch}
     project_root: workloads/synthetic/ok
 
   vendor:
     terraform:
       manage_state: true
-      version: "1.5.7"
+      version: "${terraform_version}"
       workflow_tool: TERRAFORM_FOSS
