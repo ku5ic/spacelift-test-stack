@@ -22,8 +22,28 @@ resource "spacelift_run" "seed" {
   ]
 }
 
-# 288 runs a day each while the local install is up, enough to page a
-# stack's run history within a few hours.
+# Busy stacks get their run history queued up front, 55 runs each, enough to
+# page past 50 rows. The schedule below never creates runs on the local
+# install (no run there has ever come from a schedule), so it can't be the
+# source of volume.
+resource "spacelift_run" "seed_history" {
+  for_each = {
+    for pair in setproduct([for name, s in local.seed_stacks : name if s.role == "busy"], range(55)) :
+    "${pair[0]}/${pair[1]}" => pair[0]
+  }
+
+  stack_id = spacelift_stack.seed[each.value].id
+
+  keepers = {
+    generation = tostring(var.seed_generation)
+  }
+
+  # Same reason as spacelift_run.seed: queue only after the stack's config.
+  depends_on = [spacelift_run.seed]
+}
+
+# Fills the stack's Scheduling tab. On an install whose scheduler works it
+# also adds 288 runs a day.
 resource "spacelift_scheduled_run" "seed_busy" {
   for_each = { for name, s in local.seed_stacks : name => s if s.role == "busy" }
 

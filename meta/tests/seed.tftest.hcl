@@ -75,9 +75,16 @@ run "small_is_the_default" {
     error_message = "Never-run stacks must not get a run."
   }
 
+  # Scheduled runs never create runs on the local install, so busy stacks
+  # get their history queued directly: 55 runs each, past a 50-row page.
   assert {
-    condition     = length(spacelift_scheduled_run.seed_busy) == 5 && alltrue([for s in spacelift_scheduled_run.seed_busy : s.every == tolist(["*/5 * * * *"])])
-    error_message = "The 5 busy stacks each run every 5 minutes."
+    condition     = length(spacelift_run.seed_history) == 110 && length(distinct([for key in keys(spacelift_run.seed_history) : split("/", key)[0]])) == 2
+    error_message = "The 2 busy stacks each get 55 queued runs."
+  }
+
+  assert {
+    condition     = length(spacelift_scheduled_run.seed_busy) == 2
+    error_message = "The busy stacks keep a schedule for the Scheduling tab."
   }
 
   # Logs and approvals.
@@ -224,7 +231,10 @@ run "generation_bump_skips_unconfirmed_stacks" {
   }
 
   assert {
-    condition     = alltrue([for name, r in spacelift_run.seed : contains(spacelift_stack.seed[name].labels, "role:unconfirmed") ? r.keepers.generation != "2" : r.keepers.generation == "2"])
+    condition = alltrue(concat(
+      [for name, r in spacelift_run.seed : contains(spacelift_stack.seed[name].labels, "role:unconfirmed") ? r.keepers.generation != "2" : r.keepers.generation == "2"],
+      [for r in spacelift_run.seed_history : r.keepers.generation == "2"],
+    ))
     error_message = "A seed_generation bump re-runs every role except unconfirmed, whose next run would queue behind its UNCONFIRMED one."
   }
 }

@@ -89,20 +89,21 @@ The showcase has one of each thing. The seed layer adds enough of each to page t
 
 Seeded stacks get a role from their index, which decides the state they settle in:
 
-| Role        | Share   | Root              | Ends up                                                      |
-| ----------- | ------- | ----------------- | ------------------------------------------------------------ |
-| never       | 7 in 20 | `synthetic/ok`    | No runs                                                      |
-| finished    | 8 in 20 | `synthetic/ok`    | Finished; the first 20 form dependency chains of 4           |
-| failed      | 3 in 20 | `synthetic/fail`  | Failed, on a precondition with a readable message            |
-| unconfirmed | 2 in 20 | `synthetic/drift` | Unconfirmed with a change; half also need an approval        |
-| busy        | first 5 | `synthetic/ok`    | A scheduled run every 5 minutes, 288 a day while workers run |
+| Role        | Share   | Root              | Ends up                                                                      |
+| ----------- | ------- | ----------------- | ---------------------------------------------------------------------------- |
+| never       | 7 in 20 | `synthetic/ok`    | No runs                                                                      |
+| finished    | 8 in 20 | `synthetic/ok`    | Finished; the first 20 form dependency chains of 4                           |
+| failed      | 3 in 20 | `synthetic/fail`  | Failed, on a precondition with a readable message                            |
+| unconfirmed | 2 in 20 | `synthetic/drift` | Unconfirmed with a change; half also need an approval                        |
+| busy        | first 2 | `synthetic/ok`    | 55 more queued runs per `seed_generation`, so run history pages past 50 rows |
 
-1 in 8 finished stacks also prints 120 timestamped log lines after each plan, through the `seed-chatty-logs` context. Busy stacks don't, so their 5-minute schedule doesn't tie up workers.
+1 in 8 finished stacks also prints 120 timestamped log lines after each plan, through the `seed-chatty-logs` context. Busy stacks don't, so their queued history drains in seconds per run.
 
-- **Runs.** The apply queues one tracked run per seeded stack with a run role, 83 at `small`, and your workers drain that queue. Bump `seed_generation` to queue another round. Unconfirmed stacks sit out the bump, since a new run would wait behind their Unconfirmed one. Pushes don't trigger seeded stacks: they carry `feature:disable_default_push_policy_behavior`.
+- **Runs.** The apply queues one tracked run per seeded stack with a run role, 80 at `small` plus 110 for the busy stacks, and your workers drain that queue. Bump `seed_generation` to queue another round. Unconfirmed stacks sit out the bump, since a new run would wait behind their Unconfirmed one. Pushes don't trigger seeded stacks: they carry `feature:disable_default_push_policy_behavior`.
 - **Reset.** `seed_scale = "none"` removes the whole seed layer and leaves the showcase alone. Let queued runs settle first.
 - **Scaling.** `small` to `page` only adds. `preprod` has more teams, which renames most seeded entities, so go through `none` first rather than replacing hundreds of stacks in one apply.
-- **Rate limits.** Free billing tiers cap mutations and run creation at 1000. `small` creates about 920 seed resources on top of the showcase, close to that cap, and `page` and `preprod` go past it.
+- **Rate limits.** Free billing tiers cap mutations and run creation at 1000. `small` creates about 1020 seed resources on top of the showcase, past that cap, so on a free tier raise the account's mutation and run-creation limits first.
+- **Schedules.** Busy stacks also carry a 5-minute scheduled run for the Scheduling tab. On the local install no schedule has ever created a run, so the history comes from queued runs instead.
 - **Webhooks.** Seeded named webhooks stay disabled on `https://example.invalid/seed` until `notification_webhook_url` is set. Then they point at it and turn on.
 - **Checks.** `tofu -chdir=meta test` plans every scale against a mocked provider, with no credentials.
 

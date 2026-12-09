@@ -37,7 +37,7 @@ locals {
   }
 
   # Index modulo 20 picks the role. 7 never run, 8 finish, 3 fail, 2 wait
-  # for confirmation, and the first 5 stacks are busy instead.
+  # for confirmation, and the first 2 stacks are busy instead.
   seed_role_by_bucket = concat(
     [for _ in range(7) : "never"],
     [for _ in range(8) : "finished"],
@@ -53,7 +53,7 @@ locals {
       bucket  = i % length(local.seed_role_by_bucket)
       space   = local.seed_env_spaces[i % length(local.seed_env_spaces)]
       service = local.seed_services[i % length(local.seed_services)]
-      role    = i < 5 ? "busy" : local.seed_role_by_bucket[i % length(local.seed_role_by_bucket)]
+      role    = i < 2 ? "busy" : local.seed_role_by_bucket[i % length(local.seed_role_by_bucket)]
       # Preprod runs a little more OpenTofu than Terraform.
       opentofu = i % 9 < 5
     }
