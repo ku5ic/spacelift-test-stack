@@ -118,6 +118,19 @@ run "small_is_the_default" {
     error_message = "One seed module publishes several versions, and plugin templates exist."
   }
 
+  # Required keys from the plugin manifest JSON schema in spacelift-io/plugins:
+  # name, version, description and author at the top, and name_prefix and
+  # description on each context.
+  assert {
+    condition = alltrue([
+      for t in spacelift_plugin_template.seed : alltrue(concat(
+        [for k in ["name", "version", "description", "author"] : can(yamldecode(t.manifest)[k])],
+        [for c in yamldecode(t.manifest).contexts : can(c.name_prefix) && can(c.description)],
+      ))
+    ])
+    error_message = "Seed plugin manifests must carry every key the plugin manifest schema requires."
+  }
+
   assert {
     condition     = length(distinct([for b in spacelift_blueprint.seed : b.state])) == 2
     error_message = "Seed blueprints mix DRAFT and PUBLISHED."

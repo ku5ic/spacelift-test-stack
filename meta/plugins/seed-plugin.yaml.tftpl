@@ -1,5 +1,6 @@
 # Seed plugin manifest, after the minimal shape in Spacelift's own plugin
-# fixtures: a name, a version, and one context the plugin would create.
+# fixtures, plus the keys its JSON schema requires: name, version,
+# description, author, and a description on each context.
 name: ${name}
 version: 1.0.0
 description: Seed plugin template ${name}, for the Plugins list.
@@ -8,3 +9,4 @@ labels:
   - seed
 contexts:
   - name_prefix: SEED
+    description: Context the ${name} plugin would create when installed.
