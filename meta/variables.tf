@@ -176,3 +176,24 @@ variable "meta_stack_name" {
   type        = string
   default     = "test-stack-meta"
 }
+
+# Seed layer: volume for list, paging and bulk-action screens. See meta/seed.tf.
+
+variable "seed_scale" {
+  description = "How much seed data to create: none, small, page or preprod. none removes the seed layer and leaves the showcase stacks alone."
+  type        = string
+  default     = "small"
+  nullable    = false
+
+  validation {
+    condition     = contains(["none", "small", "page", "preprod"], var.seed_scale)
+    error_message = "seed_scale must be one of none, small, page, preprod."
+  }
+}
+
+variable "seed_generation" {
+  description = "Bump to queue one fresh tracked run on every seeded stack that has a run role. Unchanged, re-applying queues nothing."
+  type        = number
+  default     = 1
+  nullable    = false
+}

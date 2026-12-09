@@ -1,0 +1,21 @@
+# Seed template body, in the shape of the provider's
+# spacelift_template_deployment example. $${{ ... }} escapes templatefile()
+# so the input reaches Spacelift as an expression.
+stacks:
+- name: "${stack_prefix}-$${{ inputs.env_name }}"
+  key: seed
+  autodeploy: true
+  vcs:
+    reference:
+      value: ${vcs.branch}
+      type: branch
+    repository: ${vcs.repository}
+    provider: ${vcs.provider}
+  vendor:
+    terraform:
+      manage_state: true
+      version: "${terraform_version}"
+inputs:
+- id: env_name
+  name: Environment Name
+  default: dev

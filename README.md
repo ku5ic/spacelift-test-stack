@@ -30,7 +30,7 @@ Optional step 7, once that's stable: adopt the administrative stack into this co
 
 Prefer running `meta/` from your laptop? `cp meta/example.tfvars meta/terraform.tfvars`, fill it in, export `SPACELIFT_API_KEY_ENDPOINT` / `_ID` / `_SECRET` from an administrative API key, then `terraform init && terraform apply` inside `meta/`.
 
-One apply creates: 4 spaces, 5 stacks, 2 contexts, 8 policies, 3 roles, 2 blueprints, 1 worker pool, 1 VCS agent pool, 1 module, 1 private provider, 3 saved filters, 2 drift schedules, 1 scheduled run, 1 scheduled task, the AWS integration and the dependency graph.
+One apply creates the showcase: 4 spaces, 5 stacks, 2 contexts, 8 policies, 3 roles, 2 blueprints, 1 worker pool, 1 VCS agent pool, 1 module, 1 private provider, 3 saved filters, 2 drift schedules, 1 scheduled run, 1 scheduled task, the AWS integration and the dependency graph. On top of that it creates the seed layer, sized by `seed_scale`. See [Seed data at volume](#seed-data-at-volume).
 
 ## Layout
 
@@ -39,6 +39,9 @@ meta/                      Spacelift managing Spacelift. One .tf file per featur
   policies/                  Rego bodies, one per policy
   blueprints/                Blueprint YAML, rendered through templatefile()
   example.tfvars             Copy to terraform.tfvars
+  seed*.tf                   The seed layer: generated volume, sized by seed_scale
+  templates/, plugins/       Template and plugin manifest bodies for the seed layer
+  tests/                     `tofu test` with a mocked provider; no credentials needed
 workloads/
   foundation/                Terraform: S3 bucket, IAM role, SSM parameter, log group
   app/                       Terraform: consumes foundation's outputs
@@ -48,7 +51,9 @@ workloads/
   pulumi-demo/               Behind enable_extra_vendor_stacks
   cloudformation-demo/       Behind enable_extra_vendor_stacks
   kubernetes-demo/           Behind enable_extra_vendor_stacks
+  synthetic/{ok,fail,drift}  random and terraform_data only, no cloud: the seed stacks' roots
 modules/s3-bucket/         Published to the private Module Registry
+modules/synthetic/         random-only module the seed modules publish
 .spacelift/config.yml      Repo-root runtime config, scoped to the Ansible stack
 ```
 
@@ -70,6 +75,36 @@ modules/s3-bucket/         Published to the private Module Registry
 | Scheduling         | Daily drift detection on foundation, half-hourly reconciling drift on tofu, a nightly scheduled run, a weekly scheduled task  | `meta/scheduling.tf`                            |
 | Roles / RBAC       | viewer / operator / admin roles built from the `spacelift_role_actions` data source, with the viewer role bound to a stack    | `meta/rbac.tf`                                  |
 | Saved filters      | Three saved views, all public - a machine user cannot create a private one                                                    | `meta/saved_filters.tf`                         |
+
+## Seed data at volume
+
+The showcase has one of each thing. The seed layer adds enough of each to page through every list, run bulk actions, and scroll long run histories. Everything runs on `workloads/synthetic` and `modules/synthetic`, which use only `random` and `terraform_data`, so nothing touches a cloud account.
+
+| `seed_scale`      | Spaces | Stacks | Contexts | Policies | Modules | Blueprints, templates, worker pools, named webhooks (each) |
+| ----------------- | ------ | ------ | -------- | -------- | ------- | ---------------------------------------------------------- |
+| `none`            | 0      | 0      | 0        | 0        | 0       | 0                                                          |
+| `small` (default) | 21     | 120    | 60       | 60       | 60      | 60                                                         |
+| `page`            | 21     | 250    | 120      | 120      | 120     | 120                                                        |
+| `preprod`         | 71     | 600    | 120      | 130      | 150     | 120                                                        |
+
+Seeded stacks get a role from their index, which decides the state they settle in:
+
+| Role        | Share   | Root              | Ends up                                                      |
+| ----------- | ------- | ----------------- | ------------------------------------------------------------ |
+| never       | 7 in 20 | `synthetic/ok`    | No runs                                                      |
+| finished    | 8 in 20 | `synthetic/ok`    | Finished; the first 20 form dependency chains of 4           |
+| failed      | 3 in 20 | `synthetic/fail`  | Failed, on a precondition with a readable message            |
+| unconfirmed | 2 in 20 | `synthetic/drift` | Unconfirmed with a change; half also need an approval        |
+| busy        | first 5 | `synthetic/ok`    | A scheduled run every 5 minutes, 288 a day while workers run |
+
+1 in 8 finished stacks also prints 120 timestamped log lines after each plan, through the `seed-chatty-logs` context. Busy stacks don't, so their 5-minute schedule doesn't tie up workers.
+
+- **Runs.** The apply queues one tracked run per seeded stack with a run role, 83 at `small`, and your workers drain that queue. Bump `seed_generation` to queue another round. Unconfirmed stacks sit out the bump, since a new run would wait behind their Unconfirmed one. Pushes don't trigger seeded stacks: they carry `feature:disable_default_push_policy_behavior`.
+- **Reset.** `seed_scale = "none"` removes the whole seed layer and leaves the showcase alone. Let queued runs settle first.
+- **Scaling.** `small` to `page` only adds. `preprod` has more teams, which renames most seeded entities, so go through `none` first rather than replacing hundreds of stacks in one apply.
+- **Rate limits.** Free billing tiers cap mutations and run creation at 1000. `small` creates about 920 seed resources on top of the showcase, close to that cap, and `page` and `preprod` go past it.
+- **Webhooks.** Seeded named webhooks stay disabled on `https://example.invalid/seed` until `notification_webhook_url` is set. Then they point at it and turn on.
+- **Checks.** `tofu -chdir=meta test` plans every scale against a mocked provider, with no credentials.
 
 ## What's behind a flag
 
@@ -129,8 +164,8 @@ Everything else was confirmed against the provider schema, including the `ansibl
 
 - **Stack locking**, **run promotion** and **local previews** all need a live run to demonstrate. `allow_run_promotion` and `enable_local_preview` are already on for `test-stack-app`.
 - **Resources view**: apply foundation, then change a tag in the AWS console and wait for the 07:00 drift run.
-- **INTENT policies** and the **Templates** feature (`spacelift_template` / `_version` / `_deployment`) are newer than the rest of this repo and aren't wired up here.
-- **Plugins** (`spacelift_plugin_template`, `spacelift_plugin`) likewise.
+- **INTENT policies**, **template deployments** (`spacelift_template_deployment`) and **plugin installs** (`spacelift_plugin`) aren't wired up. The seed layer creates templates with a published version and plugin templates only.
+- **Intent projects** and **scans** have no provider resource. Create a few through the UI to fill those lists.
 - **Migrating off `administrative`**: the provider deprecates the flag in favour of attaching a role with space-admin actions to the stack. `meta/self_management.tf` keeps the flag and says why - turning it off during an apply revokes the token that apply is running on. Do that migration from a second stack or from your laptop.
 - **Spacelift-hosted repos** (`spacelift_repo`, `spacelift_repo_file`) - a self-contained alternative to an external VCS.
 

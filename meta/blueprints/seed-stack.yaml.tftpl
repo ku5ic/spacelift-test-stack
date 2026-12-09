@@ -1,0 +1,50 @@
+# Seed blueprint body: the workload-stack form pointed at the AWS-free
+# synthetic root, labelled seed so nothing showcase autoattaches.
+
+inputs:
+  - id: stack_name
+    name: Stack name
+    type: short_text
+    default: ${default_name}
+
+  - id: environment
+    name: Environment
+    type: select
+    options:
+      - dev
+      - staging
+      - prod
+      - sandbox
+    default: dev
+
+  - id: auto_deploy
+    name: Auto-deploy
+    type: boolean
+    default: true
+
+options:
+  trigger_run: false
+
+stack:
+  name: $${{ inputs.stack_name }}
+  space: ${space_id}
+  description: Created from the ${blueprint_name} seed blueprint
+  labels:
+    - seed
+    - blueprint
+    - env:$${{ inputs.environment }}
+  administrative: false
+  auto_deploy: $${{ inputs.auto_deploy }}
+  protect_from_deletion: false
+
+  vcs:
+    provider: ${vcs.provider}
+    repository: ${vcs.repository}
+    branch: ${vcs.branch}
+    project_root: workloads/synthetic/ok
+
+  vendor:
+    terraform:
+      manage_state: true
+      version: "${terraform_version}"
+      workflow_tool: TERRAFORM_FOSS
