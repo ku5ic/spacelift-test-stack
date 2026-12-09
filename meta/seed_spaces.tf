@@ -1,7 +1,7 @@
 # test-stack > seed > team-NN > team-NN-{dev,staging,prod,sandbox}
 
 resource "spacelift_space" "seed" {
-  count = local.seed.teams > 0 ? 1 : 0
+  count = local.seed_enabled ? 1 : 0
 
   name             = "seed"
   parent_space_id  = spacelift_space.test_stack.id

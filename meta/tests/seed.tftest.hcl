@@ -100,3 +100,62 @@ run "unknown_scale_is_rejected" {
 
   expect_failures = [var.seed_scale]
 }
+
+run "every_stack_with_a_run_role_gets_one_run" {
+  command = plan
+
+  assert {
+    condition     = length(spacelift_run.seed) == length([for s in spacelift_stack.seed : s if !contains(s.labels, "role:never")])
+    error_message = "Every seed stack except never-run ones should get exactly one run."
+  }
+
+  assert {
+    condition     = alltrue([for name, r in spacelift_run.seed : !contains(spacelift_stack.seed[name].labels, "role:never")])
+    error_message = "Never-run stacks must not get a run."
+  }
+
+  assert {
+    condition     = length(spacelift_scheduled_run.seed_busy) == 5
+    error_message = "The 5 busy stacks each get a schedule."
+  }
+
+  assert {
+    condition     = alltrue([for s in spacelift_scheduled_run.seed_busy : s.every == tolist(["*/5 * * * *"])])
+    error_message = "Busy stacks run every 5 minutes."
+  }
+}
+
+run "generation_bump_skips_unconfirmed_stacks" {
+  command = plan
+
+  variables {
+    seed_generation = 2
+  }
+
+  assert {
+    condition = alltrue([
+      for name, r in spacelift_run.seed :
+      r.keepers.generation == (contains(spacelift_stack.seed[name].labels, "role:unconfirmed") ? "pinned" : "2")
+    ])
+    error_message = "A seed_generation bump re-runs every role except unconfirmed, whose next run would queue behind its UNCONFIRMED one."
+  }
+}
+
+run "chatty_logs_and_approvals" {
+  command = plan
+
+  assert {
+    condition     = contains(spacelift_context.seed_chatty[0].labels, "autoattach:seed-chatty")
+    error_message = "The chatty context autoattaches to seed-chatty stacks."
+  }
+
+  assert {
+    condition     = length([for s in spacelift_stack.seed : s if contains(s.labels, "seed-chatty")]) >= 5
+    error_message = "At least the busy stacks carry the seed-chatty label."
+  }
+
+  assert {
+    condition     = length(spacelift_policy_attachment.seed_approval) > 0 && alltrue([for name, a in spacelift_policy_attachment.seed_approval : contains(spacelift_stack.seed[name].labels, "role:unconfirmed")])
+    error_message = "The approval policy attaches to part of the unconfirmed subset and nowhere else."
+  }
+}

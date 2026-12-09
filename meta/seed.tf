@@ -9,7 +9,8 @@ locals {
     page    = { teams = 4, stacks = 250 }
     preprod = { teams = 14, stacks = 600 }
   }
-  seed = local.seed_sizes[var.seed_scale]
+  seed         = local.seed_sizes[var.seed_scale]
+  seed_enabled = local.seed.teams > 0
 
   seed_envs     = ["dev", "staging", "prod", "sandbox"]
   seed_services = ["api", "web", "worker", "db", "cache", "queue", "auth", "billing", "search", "dns"]
@@ -68,4 +69,18 @@ locals {
     for j, name in local.seed_chained : name => local.seed_chained[j - 1]
     if j % local.seed_chain_length != 0
   }
+}
+
+locals {
+  # Busy stacks plus every 10th finished one stream long logs on each run.
+  seed_chatty = toset([
+    for name, s in local.seed_stacks : name
+    if s.role == "busy" || (s.role == "finished" && s.index % 10 == 3)
+  ])
+
+  # Half the unconfirmed stacks also need an approval before they apply.
+  seed_needs_approval = toset([
+    for name, s in local.seed_stacks : name
+    if s.role == "unconfirmed" && s.index % 2 == 0
+  ])
 }

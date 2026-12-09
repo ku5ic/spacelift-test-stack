@@ -10,14 +10,17 @@ resource "spacelift_stack" "seed" {
   autodeploy   = local.seed_roles[each.value.role].autodeploy
 
   # The push opt-out keeps runs to seed_generation bumps and schedules.
-  labels = [
-    "seed",
-    "team:${each.value.space.team}",
-    "env:${each.value.space.env}",
-    "role:${each.value.role}",
-    each.value.service,
-    "feature:disable_default_push_policy_behavior",
-  ]
+  labels = concat(
+    [
+      "seed",
+      "team:${each.value.space.team}",
+      "env:${each.value.space.env}",
+      "role:${each.value.role}",
+      each.value.service,
+      "feature:disable_default_push_policy_behavior",
+    ],
+    contains(local.seed_chatty, each.key) ? ["seed-chatty"] : [],
+  )
 
   terraform_version       = each.value.opentofu ? null : "1.5.7"
   terraform_workflow_tool = each.value.opentofu ? null : "TERRAFORM_FOSS"
