@@ -4,10 +4,10 @@
 
 locals {
   seed_sizes = {
-    none    = { teams = 0, stacks = 0, contexts = 0, policies = 0 }
-    small   = { teams = 4, stacks = 120, contexts = 60, policies = 60 }
-    page    = { teams = 4, stacks = 250, contexts = 120, policies = 120 }
-    preprod = { teams = 14, stacks = 600, contexts = 120, policies = 130 }
+    none    = { teams = 0, stacks = 0, contexts = 0, policies = 0, modules = 0, catalog = 0 }
+    small   = { teams = 4, stacks = 120, contexts = 60, policies = 60, modules = 60, catalog = 60 }
+    page    = { teams = 4, stacks = 250, contexts = 120, policies = 120, modules = 120, catalog = 120 }
+    preprod = { teams = 14, stacks = 600, contexts = 120, policies = 130, modules = 150, catalog = 120 }
   }
   seed         = local.seed_sizes[var.seed_scale]
   seed_enabled = local.seed.teams > 0
@@ -125,4 +125,26 @@ locals {
     for name, s in local.seed_stacks : name => local.seed_plan_policies_by_team[s.space.team][s.index % length(local.seed_plan_policies_by_team[s.space.team])]
     if s.index % 4 == 0 && length(local.seed_plan_policies_by_team[s.space.team]) > 0
   }
+}
+
+locals {
+  # Blueprints, templates, worker pools and named webhooks all come in
+  # local.seed.catalog, spread across team spaces like the contexts.
+  seed_catalog = {
+    for i in range(local.seed.catalog) :
+    format("%s-%s-%03d", local.seed_teams[i % local.seed.teams], local.seed_services[i % length(local.seed_services)], i) => {
+      index = i
+      team  = local.seed_teams[i % local.seed.teams]
+    }
+  }
+  seed_modules = {
+    for i in range(local.seed.modules) :
+    format("seed-%s-%03d", local.seed_services[i % length(local.seed_services)], i) => local.seed_teams[i % local.seed.teams]
+  }
+
+  # The first module gets a version history for its Versions tab.
+  seed_module_versions = local.seed.modules > 0 ? toset(["0.1.0", "0.2.0", "0.3.0", "1.0.0", "1.1.0"]) : toset([])
+
+  seed_plugin_template_count = local.seed_enabled ? 12 : 0
+  seed_webhook_endpoint      = var.notification_webhook_url != "" ? var.notification_webhook_url : "https://example.invalid/seed"
 }

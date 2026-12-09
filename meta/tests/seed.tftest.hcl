@@ -211,3 +211,66 @@ run "contexts_and_policies_at_preprod" {
     error_message = "preprod should plan 120 contexts and 130 policies."
   }
 }
+
+run "catalog_at_small" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for n in [
+        length(spacelift_module.seed),
+        length(spacelift_blueprint.seed),
+        length(spacelift_template.seed),
+        length(spacelift_worker_pool.seed),
+        length(spacelift_named_webhook.seed),
+      ] : n == 60
+    ])
+    error_message = "small should plan 60 each of modules, blueprints, templates, worker pools and named webhooks."
+  }
+
+  assert {
+    condition     = length(spacelift_version.seed) > 1
+    error_message = "One seed module should publish several versions."
+  }
+
+  assert {
+    condition     = length(distinct([for b in spacelift_blueprint.seed : b.state])) == 2
+    error_message = "Seed blueprints mix DRAFT and PUBLISHED."
+  }
+
+  assert {
+    condition     = alltrue([for w in spacelift_named_webhook.seed : !w.enabled && w.endpoint == "https://example.invalid/seed"])
+    error_message = "With no notification_webhook_url, seed webhooks stay disabled on a placeholder endpoint."
+  }
+
+  assert {
+    condition     = length(spacelift_plugin_template.seed) > 0
+    error_message = "Seed plugin templates should exist."
+  }
+
+  assert {
+    condition = alltrue([
+      for labels in concat(
+        [for m in spacelift_module.seed : m.labels],
+        [for b in spacelift_blueprint.seed : b.labels],
+        [for t in spacelift_template.seed : t.labels],
+        [for w in spacelift_worker_pool.seed : w.labels],
+        [for w in spacelift_named_webhook.seed : w.labels],
+      ) : contains(labels, "seed") && !contains(labels, "test-stack") && length([for l in labels : l if startswith(l, "autoattach:")]) == 0
+    ])
+    error_message = "Seed catalog entities carry the seed label and never test-stack or autoattach: labels."
+  }
+}
+
+run "catalog_with_a_webhook_url" {
+  command = plan
+
+  variables {
+    notification_webhook_url = "https://webhook.example/seed-test"
+  }
+
+  assert {
+    condition     = alltrue([for w in spacelift_named_webhook.seed : w.enabled && w.endpoint == "https://webhook.example/seed-test"])
+    error_message = "A configured notification_webhook_url turns the seed webhooks on."
+  }
+}
