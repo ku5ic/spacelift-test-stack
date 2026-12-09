@@ -4,10 +4,10 @@
 
 locals {
   seed_sizes = {
-    none    = { teams = 0, stacks = 0 }
-    small   = { teams = 4, stacks = 120 }
-    page    = { teams = 4, stacks = 250 }
-    preprod = { teams = 14, stacks = 600 }
+    none    = { teams = 0, stacks = 0, contexts = 0, policies = 0 }
+    small   = { teams = 4, stacks = 120, contexts = 60, policies = 60 }
+    page    = { teams = 4, stacks = 250, contexts = 120, policies = 120 }
+    preprod = { teams = 14, stacks = 600, contexts = 120, policies = 130 }
   }
   seed         = local.seed_sizes[var.seed_scale]
   seed_enabled = local.seed.teams > 0
@@ -83,4 +83,46 @@ locals {
     for name, s in local.seed_stacks : name
     if s.role == "unconfirmed" && s.index % 2 == 0
   ])
+}
+
+locals {
+  # Bodies reuse the showcase Rego. LOGIN and ACCESS are left out: both act
+  # account-wide, and a seeded LOGIN policy can lock members out.
+  seed_policy_kinds = [
+    { type = "PLAN", file = "plan-required-tags.rego" },
+    { type = "APPROVAL", file = "approval-production.rego" },
+    { type = "PLAN", file = "plan-protect-destroy.rego" },
+    { type = "TRIGGER", file = "trigger-on-foundation-success.rego" },
+    { type = "GIT_PUSH", file = "git-push-project-scoped.rego" },
+    { type = "APPROVAL", file = "task-restrict.rego" },
+    { type = "NOTIFICATION", file = "notification-failures-only.rego" },
+  ]
+
+  # Contexts and policies live in team spaces, so a team's stacks inherit them.
+  seed_contexts = {
+    for c in range(local.seed.contexts) :
+    format("%s-config-%03d", local.seed_teams[c % local.seed.teams], c) => local.seed_teams[c % local.seed.teams]
+  }
+  seed_policies = {
+    for p in range(local.seed.policies) :
+    format("%s-%s-%03d", local.seed_teams[p % local.seed.teams], lower(local.seed_policy_kinds[floor(p / local.seed.teams) % length(local.seed_policy_kinds)].type), p) => {
+      team = local.seed_teams[p % local.seed.teams]
+      kind = local.seed_policy_kinds[floor(p / local.seed.teams) % length(local.seed_policy_kinds)]
+    }
+  }
+
+  seed_contexts_by_team      = { for team in local.seed_teams : team => [for name, t in local.seed_contexts : name if t == team] }
+  seed_plan_policies_by_team = { for team in local.seed_teams : team => [for name, p in local.seed_policies : name if p.team == team && p.kind.type == "PLAN"] }
+
+  # Every other stack gets one of its team's contexts, every 4th one of its
+  # team's PLAN policies. Approval, trigger and push policies stay unattached:
+  # they would change how the seeded runs behave.
+  seed_context_attachments = {
+    for name, s in local.seed_stacks : name => local.seed_contexts_by_team[s.space.team][s.index % length(local.seed_contexts_by_team[s.space.team])]
+    if s.index % 2 == 0 && length(local.seed_contexts_by_team[s.space.team]) > 0
+  }
+  seed_policy_attachments = {
+    for name, s in local.seed_stacks : name => local.seed_plan_policies_by_team[s.space.team][s.index % length(local.seed_plan_policies_by_team[s.space.team])]
+    if s.index % 4 == 0 && length(local.seed_plan_policies_by_team[s.space.team]) > 0
+  }
 }

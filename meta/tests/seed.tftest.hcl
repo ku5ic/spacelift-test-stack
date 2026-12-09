@@ -159,3 +159,55 @@ run "chatty_logs_and_approvals" {
     error_message = "The approval policy attaches to part of the unconfirmed subset and nowhere else."
   }
 }
+
+run "contexts_and_policies_at_small" {
+  command = plan
+
+  assert {
+    condition     = length(spacelift_context.seed) == 60 && length(spacelift_environment_variable.seed_context) == 120
+    error_message = "small should plan 60 seed contexts with 2 variables each."
+  }
+
+  assert {
+    condition     = length(spacelift_policy.seed) == 60
+    error_message = "small should plan 60 seed policies."
+  }
+
+  assert {
+    condition     = alltrue([for p in spacelift_policy.seed : !contains(["LOGIN", "ACCESS"], p.type)])
+    error_message = "Seed policies never include LOGIN or ACCESS, which act account-wide."
+  }
+
+  assert {
+    condition = alltrue([
+      for labels in concat([for p in spacelift_policy.seed : p.labels], [for c in spacelift_context.seed : c.labels]) :
+      contains(labels, "seed") && !contains(labels, "test-stack") && length([for l in labels : l if startswith(l, "autoattach:")]) == 0
+    ])
+    error_message = "Seed contexts and policies carry the seed label and never test-stack or autoattach: labels."
+  }
+
+  # Mocked ids are identical across instances, so this reads the attachment
+  # map rather than comparing policy_id values.
+  assert {
+    condition     = length(spacelift_policy_attachment.seed_plan) > 0 && alltrue([for stack, policy in local.seed_policy_attachments : local.seed_policies[policy].kind.type == "PLAN"])
+    error_message = "Only PLAN policies attach to seed stacks; approval, trigger and push policies would change how their runs behave."
+  }
+
+  assert {
+    condition     = length(spacelift_context_attachment.seed) > 0
+    error_message = "Some seed stacks should have a context attached."
+  }
+}
+
+run "contexts_and_policies_at_preprod" {
+  command = plan
+
+  variables {
+    seed_scale = "preprod"
+  }
+
+  assert {
+    condition     = length(spacelift_context.seed) == 120 && length(spacelift_policy.seed) == 130
+    error_message = "preprod should plan 120 contexts and 130 policies."
+  }
+}
