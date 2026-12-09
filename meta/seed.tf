@@ -28,7 +28,6 @@ locals {
     [for _ in range(3) : "failed"],
     [for _ in range(2) : "unconfirmed"],
   )
-  seed_busy_count = 5
 
   seed_roles = {
     never       = { root = "workloads/synthetic/ok", autodeploy = true }
@@ -38,44 +37,42 @@ locals {
     unconfirmed = { root = "workloads/synthetic/drift", autodeploy = false }
   }
 
-  seed_stacks = {
-    for i in range(local.seed.stacks) :
-    format("%s-%s-%03d", local.seed_env_spaces[i % length(local.seed_env_spaces)].key, local.seed_services[i % length(local.seed_services)], i) => {
+  # In index order. Map iteration is by key, so anything that needs "the
+  # first N" reads this list, not local.seed_stacks.
+  seed_stack_list = [
+    for i in range(local.seed.stacks) : {
       index   = i
       space   = local.seed_env_spaces[i % length(local.seed_env_spaces)]
       service = local.seed_services[i % length(local.seed_services)]
-      role    = i < local.seed_busy_count ? "busy" : local.seed_role_by_bucket[i % length(local.seed_role_by_bucket)]
+      role    = i < 5 ? "busy" : local.seed_role_by_bucket[i % length(local.seed_role_by_bucket)]
       # Preprod runs a little more OpenTofu than Terraform.
       opentofu = i % 9 < 5
     }
-  }
+  ]
+  seed_stack_names = [for s in local.seed_stack_list : format("%s-%s-%03d", s.space.key, s.service, s.index)]
+  seed_stacks      = zipmap(local.seed_stack_names, local.seed_stack_list)
 }
 
 locals {
-  # Every 10th stack that runs the ok root gets enough resources to page the
+  # 1 in 20 stacks, all finished ones, gets enough resources to page the
   # Resources view and a run's Changes tab.
-  seed_large_stacks = toset([
-    for name, s in local.seed_stacks : name
-    if local.seed_roles[s.role].root == "workloads/synthetic/ok" && s.index % 10 == 7
-  ])
-  seed_large_item_count = 250
+  seed_large_stacks = toset([for name, s in local.seed_stacks : name if s.role == "finished" && s.index % 20 == 7])
 
-  # Chains of 4 among the first 20 finished stacks, so a tracked run on a
-  # chain's head fans out through its dependents.
-  seed_chain_length = 4
-  seed_finished     = [for name, s in local.seed_stacks : name if s.role == "finished"]
-  seed_chained      = slice(local.seed_finished, 0, min(20, length(local.seed_finished)))
+  # Chains of 4 among the 20 lowest-index finished stacks, so a tracked run on
+  # a chain's head fans out, and scaling up leaves the chains alone.
+  seed_finished = [for i, s in local.seed_stack_list : local.seed_stack_names[i] if s.role == "finished"]
+  seed_chained  = slice(local.seed_finished, 0, min(20, length(local.seed_finished)))
   seed_dependencies = {
     for j, name in local.seed_chained : name => local.seed_chained[j - 1]
-    if j % local.seed_chain_length != 0
+    if j % 4 != 0
   }
 }
 
 locals {
-  # Busy stacks plus every 10th finished one stream long logs on each run.
+  # Busy stacks plus 1 in 8 finished ones stream long logs on each run.
   seed_chatty = toset([
     for name, s in local.seed_stacks : name
-    if s.role == "busy" || (s.role == "finished" && s.index % 10 == 3)
+    if s.role == "busy" || (s.role == "finished" && s.index % 20 == 13)
   ])
 
   # Half the unconfirmed stacks also need an approval before they apply.
@@ -86,8 +83,9 @@ locals {
 }
 
 locals {
-  # Bodies reuse the showcase Rego. LOGIN and ACCESS are left out: both act
-  # account-wide, and a seeded LOGIN policy can lock members out.
+  # Bodies reuse the showcase Rego. LOGIN, ACCESS and NOTIFICATION are left
+  # out: they apply without an attachment, to every run or login in scope,
+  # and a seeded LOGIN policy can lock members out.
   seed_policy_kinds = [
     { type = "PLAN", file = "plan-required-tags.rego" },
     { type = "APPROVAL", file = "approval-production.rego" },
@@ -95,21 +93,21 @@ locals {
     { type = "TRIGGER", file = "trigger-on-foundation-success.rego" },
     { type = "GIT_PUSH", file = "git-push-project-scoped.rego" },
     { type = "APPROVAL", file = "task-restrict.rego" },
-    { type = "NOTIFICATION", file = "notification-failures-only.rego" },
   ]
 
   # Contexts and policies live in team spaces, so a team's stacks inherit them.
   seed_contexts = {
-    for c in range(local.seed.contexts) :
-    format("%s-config-%03d", local.seed_teams[c % local.seed.teams], c) => local.seed_teams[c % local.seed.teams]
+    for c, team in [for c in range(local.seed.contexts) : local.seed_teams[c % local.seed.teams]] :
+    format("%s-config-%03d", team, c) => team
   }
-  seed_policies = {
-    for p in range(local.seed.policies) :
-    format("%s-%s-%03d", local.seed_teams[p % local.seed.teams], lower(local.seed_policy_kinds[floor(p / local.seed.teams) % length(local.seed_policy_kinds)].type), p) => {
-      team = local.seed_teams[p % local.seed.teams]
-      kind = local.seed_policy_kinds[floor(p / local.seed.teams) % length(local.seed_policy_kinds)]
+  seed_policy_list = [
+    for p in range(local.seed.policies) : {
+      index = p
+      team  = local.seed_teams[p % local.seed.teams]
+      kind  = local.seed_policy_kinds[floor(p / local.seed.teams) % length(local.seed_policy_kinds)]
     }
-  }
+  ]
+  seed_policies = { for p in local.seed_policy_list : format("%s-%s-%03d", p.team, lower(p.kind.type), p.index) => p }
 
   seed_contexts_by_team      = { for team in local.seed_teams : team => [for name, t in local.seed_contexts : name if t == team] }
   seed_plan_policies_by_team = { for team in local.seed_teams : team => [for name, p in local.seed_policies : name if p.team == team && p.kind.type == "PLAN"] }
@@ -131,11 +129,8 @@ locals {
   # Blueprints, templates, worker pools and named webhooks all come in
   # local.seed.catalog, spread across team spaces like the contexts.
   seed_catalog = {
-    for i in range(local.seed.catalog) :
-    format("%s-%s-%03d", local.seed_teams[i % local.seed.teams], local.seed_services[i % length(local.seed_services)], i) => {
-      index = i
-      team  = local.seed_teams[i % local.seed.teams]
-    }
+    for i, team in [for i in range(local.seed.catalog) : local.seed_teams[i % local.seed.teams]] :
+    format("%s-%s-%03d", team, local.seed_services[i % length(local.seed_services)], i) => { index = i, team = team }
   }
   seed_modules = {
     for i in range(local.seed.modules) :

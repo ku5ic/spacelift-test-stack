@@ -53,6 +53,11 @@ run "page_only_adds_to_small" {
     condition     = alltrue([for name in ["team-01-dev-api-000", "team-02-sandbox-dns-119"] : contains(keys(spacelift_stack.seed), name)])
     error_message = "page must keep small's stack keys, or scaling up replaces stacks."
   }
+
+  assert {
+    condition     = alltrue([for name in keys(local.seed_dependencies) : local.seed_stacks[name].index < 120])
+    error_message = "Dependency chains at page must use the same lowest-index stacks as small, or scaling up rebuilds them."
+  }
 }
 
 run "preprod_scale" {
@@ -174,8 +179,8 @@ run "contexts_and_policies_at_small" {
   }
 
   assert {
-    condition     = alltrue([for p in spacelift_policy.seed : !contains(["LOGIN", "ACCESS"], p.type)])
-    error_message = "Seed policies never include LOGIN or ACCESS, which act account-wide."
+    condition     = alltrue([for p in spacelift_policy.seed : !contains(["LOGIN", "ACCESS", "NOTIFICATION"], p.type)])
+    error_message = "Seed policies never include LOGIN, ACCESS or NOTIFICATION: all three apply without an attachment."
   }
 
   assert {

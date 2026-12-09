@@ -39,7 +39,7 @@ resource "spacelift_environment_variable" "seed_item_count" {
 
   stack_id   = spacelift_stack.seed[each.key].id
   name       = "TF_VAR_item_count"
-  value      = tostring(local.seed_large_item_count)
+  value      = "250"
   write_only = false
 }
 

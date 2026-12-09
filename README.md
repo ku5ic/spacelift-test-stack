@@ -101,6 +101,7 @@ Busy stacks, and finished stacks whose index ends in 3, also print 120 timestamp
 
 - **Runs.** The apply queues one tracked run per seeded stack with a run role, 83 at `small`, and your workers drain that queue. Bump `seed_generation` to queue another round. Unconfirmed stacks sit out the bump, since a new run would wait behind their Unconfirmed one. Pushes don't trigger seeded stacks: they carry `feature:disable_default_push_policy_behavior`.
 - **Reset.** `seed_scale = "none"` removes the whole seed layer and leaves the showcase alone. Let queued runs settle first.
+- **Scaling.** `small` to `page` only adds. `preprod` has more teams, which renames most seeded entities, so go through `none` first rather than replacing hundreds of stacks in one apply.
 - **Rate limits.** Free billing tiers cap mutations and run creation at 1000. `small` creates about 960 seed resources on top of the showcase, close to that cap, and `page` and `preprod` go past it.
 - **Webhooks.** Seeded named webhooks stay disabled on `https://example.invalid/seed` until `notification_webhook_url` is set. Then they point at it and turn on.
 - **Checks.** `tofu -chdir=meta test` plans every scale against a mocked provider, with no credentials.

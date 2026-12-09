@@ -10,6 +10,17 @@ resource "spacelift_run" "seed" {
   keepers = {
     generation = each.value.role == "unconfirmed" ? "pinned" : tostring(var.seed_generation)
   }
+
+  # A run reads its stack's settings when it starts, and these only reference
+  # the stack, so without this the first run can plan before they exist.
+  depends_on = [
+    spacelift_environment_variable.seed_item_count,
+    spacelift_context_attachment.seed,
+    spacelift_context.seed_chatty,
+    spacelift_policy_attachment.seed_plan,
+    spacelift_policy_attachment.seed_approval,
+    spacelift_stack_dependency.seed,
+  ]
 }
 
 # 288 runs a day each while the local install is up, enough to page a
